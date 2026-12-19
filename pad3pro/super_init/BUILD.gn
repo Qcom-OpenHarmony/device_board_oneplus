@@ -5,10 +5,11 @@ ohos_source_set("super_lp_init") {
 
   include_dirs = [
     "//base/startup/init/interfaces/innerkits/include",
-    "//base/startup/init/interfaces/innerkits/include/bootstage",
+    "//base/startup/init/interfaces/innerkits/init_module_engine/include",
     "//base/startup/init/services/init/include",
     "//base/startup/init/services/log",
     "//base/startup/init/ueventd/include",
+    "//third_party/cJSON",
   ]
 
   cflags = [
