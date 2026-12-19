@@ -4,6 +4,7 @@
 /dev/block/mapper/vendor                /vendor                ext4    ro,barrier=1                             wait,required
 /dev/block/mapper/sys_prod              /sys_prod              ext4    ro,barrier=1                             wait
 /dev/block/mapper/chip_prod             /chip_prod             ext4    ro,barrier=1                             wait
+/dev/block/mapper/vendor_dlkm           /vendor_dlkm           ext4    ro,barrier=1                             wait
 /dev/block/by-name/userdata             /data                  f2fs    discard,noatime,nosuid,nodev             wait,check,quota
 /dev/block/by-name/misc                 /misc                  none    none                                     wait,required
 /dev/block/by-name/modem_a              /vendor/firmware_mnt   vfat    ro,shortname=lower,uid=1000,gid=1000     wait

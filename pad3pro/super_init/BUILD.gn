@@ -18,3 +18,11 @@ ohos_source_set("super_lp_init") {
   part_name = "device_pad3pro"
   subsystem_name = "device_pad3pro"
 }
+
+ohos_executable("pad3pro_modload") {
+  sources = [ "pad3pro_modload.c" ]
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+  part_name = "device_pad3pro"
+  subsystem_name = "device_pad3pro"
+}
