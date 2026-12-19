@@ -1,0 +1,11 @@
+soc_company = "qualcomm"
+soc_name = "sm8850"
+
+import("//device/soc/${soc_company}/${soc_name}/soc.gni")
+import("//build/ohos.gni")
+
+if (!defined(defines)) {
+  defines = []
+}
+
+product_config_path = "//vendor/${product_company}/${product_name}"

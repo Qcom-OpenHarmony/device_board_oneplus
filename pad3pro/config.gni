@@ -1,0 +1,4 @@
+board_arch = "armv8-a"
+board_cpu = "cortex-a76"
+board_toolchain_type = "clang"
+board_fpu = "neon-fp-armv8"

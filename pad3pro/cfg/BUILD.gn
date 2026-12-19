@@ -1,0 +1,46 @@
+import("//build/ohos.gni")
+
+ohos_prebuilt_etc("init.pad3pro.cfg") {
+  source = "init.pad3pro.cfg"
+  part_name = "device_pad3pro"
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+}
+
+ohos_prebuilt_etc("init.pad3pro.usb.cfg") {
+  source = "init.pad3pro.usb.cfg"
+  part_name = "device_pad3pro"
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+}
+
+ohos_prebuilt_etc("fstab.required") {
+  source = "fstab.required"
+  part_name = "device_pad3pro"
+  install_images = [ ramdisk_base_dir ]
+  install_enable = true
+}
+
+ohos_prebuilt_etc("fstab.pad3pro") {
+  source = "fstab.pad3pro"
+  part_name = "device_pad3pro"
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+}
+
+ohos_prebuilt_etc("ueventd.config") {
+  source = "ueventd.config"
+  part_name = "device_pad3pro"
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+}
+
+group("init_configs") {
+  deps = [
+    ":fstab.pad3pro",
+    ":fstab.required",
+    ":init.pad3pro.cfg",
+    ":init.pad3pro.usb.cfg",
+    ":ueventd.config",
+  ]
+}

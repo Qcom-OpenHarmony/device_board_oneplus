@@ -1,0 +1,6 @@
+# First-stage required mounts for OnePlus Pad 3 Pro (SM8850) in Android super partition mode.
+# First-stage init parses LP metadata on /dev/block/by-name/super and creates dm-linear devices
+# exposed at /dev/block/mapper/{system,vendor,sys_prod,chip_prod} before mounting.
+#<src>                                  <mnt_point> <type>  <mnt_flags and options>   <fs_mgr_flags>
+/dev/block/mapper/system                /usr        ext4    ro,barrier=1              wait,required
+/dev/block/mapper/vendor                /vendor     ext4    ro,barrier=1              wait,required

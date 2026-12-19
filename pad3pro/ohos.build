@@ -1,0 +1,12 @@
+{
+    "subsystem": "device_pad3pro",
+    "parts": {
+        "device_pad3pro": {
+            "module_list": [
+                "//device/board/oneplus/${device_name}:pad3pro_group"
+            ],
+            "test_list": [],
+            "inner_kits": []
+        }
+    }
+}
