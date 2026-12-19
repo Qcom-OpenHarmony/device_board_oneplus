@@ -304,30 +304,50 @@ static int CreateLinearDmPartition(const char *partName, const char *baseName,
 }
 #endif
 
+static bool ParseSlotFromFile(const char *path, char *suffix, size_t len, uint32_t *slotIndex)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return false;
+    }
+    char buf[4096];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    buf[n] = '\0';
+    const char *p = strstr(buf, "androidboot.slot_suffix");
+    if (p == NULL) {
+        return false;
+    }
+    p += strlen("androidboot.slot_suffix");
+    while (*p == ' ' || *p == '=' || *p == '"') {
+        p++;
+    }
+    if (strncmp(p, "_b", 2) == 0) {
+        strncpy(suffix, "_b", len - 1);
+        suffix[len - 1] = '\0';
+        *slotIndex = 1;
+        return true;
+    }
+    if (strncmp(p, "_a", 2) == 0) {
+        strncpy(suffix, "_a", len - 1);
+        suffix[len - 1] = '\0';
+        *slotIndex = 0;
+        return true;
+    }
+    return false;
+}
+
 static void DetectSlotSuffix(char *suffix, size_t len, uint32_t *slotIndex)
 {
     strncpy(suffix, "_a", len - 1);
     suffix[len - 1] = '\0';
     *slotIndex = 0;
 
-    int fd = open("/proc/cmdline", O_RDONLY);
-    if (fd < 0) {
-        return;
-    }
-    char cmdline[4096];
-    ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
-    close(fd);
-    if (n <= 0) {
-        return;
-    }
-    cmdline[n] = '\0';
-    const char *p = strstr(cmdline, "androidboot.slot_suffix=");
-    if (p != NULL) {
-        p += strlen("androidboot.slot_suffix=");
-        if (strncmp(p, "_b", 2) == 0) {
-            strncpy(suffix, "_b", len - 1);
-            *slotIndex = 1;
-        }
+    if (!ParseSlotFromFile("/proc/bootconfig", suffix, len, slotIndex)) {
+        ParseSlotFromFile("/proc/cmdline", suffix, len, slotIndex);
     }
 }
 

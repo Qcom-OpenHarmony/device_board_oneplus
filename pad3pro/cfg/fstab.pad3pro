@@ -10,3 +10,4 @@
 /dev/block/by-name/modem_a              /vendor/firmware_mnt   vfat    ro,shortname=lower,uid=1000,gid=1000     wait
 /dev/block/by-name/dsp_a                /vendor/dsp            ext4    ro,nosuid,nodev                          wait
 /dev/block/by-name/bluetooth_a          /vendor/bt_firmware    vfat    ro,shortname=lower,uid=1002,gid=3002     wait
+/dev/block/by-name/soccp_a              /vendor/soccp_firmware vfat    ro,shortname=lower,uid=0,gid=1000        wait
