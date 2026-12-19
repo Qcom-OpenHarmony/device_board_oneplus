@@ -1,0 +1,20 @@
+import("//build/ohos.gni")
+
+ohos_source_set("super_lp_init") {
+  sources = [ "super_lp_init.c" ]
+
+  include_dirs = [
+    "//base/startup/init/interfaces/innerkits/include",
+    "//base/startup/init/interfaces/innerkits/include/bootstage",
+    "//base/startup/init/services/init/include",
+    "//base/startup/init/services/log",
+    "//base/startup/init/ueventd/include",
+  ]
+
+  cflags = [
+    "-Wno-unused-function",
+  ]
+
+  part_name = "device_pad3pro"
+  subsystem_name = "device_pad3pro"
+}
