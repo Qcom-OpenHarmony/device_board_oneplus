@@ -96,6 +96,13 @@ typedef struct __attribute__((packed)) {
 } LpExtent;
 
 #ifndef SUPER_LP_HOST_TEST
+#ifndef MODULE_INIT_IGNORE_MODVERSIONS
+#define MODULE_INIT_IGNORE_MODVERSIONS 1
+#endif
+#ifndef MODULE_INIT_IGNORE_VERMAGIC
+#define MODULE_INIT_IGNORE_VERMAGIC 2
+#endif
+
 static int LoadOneModule(const char *path)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -104,6 +111,11 @@ static int LoadOneModule(const char *path)
     }
     long rc = syscall(__NR_finit_module, fd, "", 0);
     int err = errno;
+    if (rc != 0 && err != EEXIST && (err == ENOEXEC || err == EINVAL)) {
+        rc = syscall(__NR_finit_module, fd, "",
+            MODULE_INIT_IGNORE_MODVERSIONS | MODULE_INIT_IGNORE_VERMAGIC);
+        err = errno;
+    }
     close(fd);
     if (rc == 0 || err == EEXIST) {
         return 0;
