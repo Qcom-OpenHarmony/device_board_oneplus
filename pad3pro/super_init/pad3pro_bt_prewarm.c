@@ -3,7 +3,6 @@
  * on OnePlus Pad 3 Pro (SM8850). Downloads brhbtfw20.tlv + brhbtnv20.bin over
  * /dev/ttyHS0 in the background during boot so OH7 Settings BT toggle is instant.
  */
-#include <asm/termbits.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -13,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <termios.h>
 #include <unistd.h>
 
 #define BT_CMD_PWR_CTRL  0xbfad
@@ -22,20 +22,18 @@
 
 static const uint8_t g_bdaddr[6] = { 0x35, 0xd4, 0x74, 0x4c, 0x1a, 0x02 };
 
-static int set_baud(int fd, unsigned int baud)
+static int set_baud_115200(int fd)
 {
-    struct termios2 tio;
-    if (ioctl(fd, TCGETS2, &tio) < 0) return -1;
-    tio.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF | IXANY);
-    tio.c_oflag &= ~OPOST;
-    tio.c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
-    tio.c_cflag &= ~(CSIZE | PARENB | CSTOPB | CBAUD);
-    tio.c_cflag |= (CS8 | CLOCAL | CREAD | BOTHER | CRTSCTS);
-    tio.c_ispeed = baud;
-    tio.c_ospeed = baud;
+    struct termios tio;
+    if (tcgetattr(fd, &tio) < 0) return -1;
+    cfmakeraw(&tio);
+    tio.c_cflag |= (CS8 | CLOCAL | CREAD | CRTSCTS);
+    tio.c_cflag &= ~(PARENB | CSTOPB);
+    cfsetispeed(&tio, B115200);
+    cfsetospeed(&tio, B115200);
     tio.c_cc[VMIN] = 1;
     tio.c_cc[VTIME] = 0;
-    return ioctl(fd, TCSETS2, &tio);
+    return tcsetattr(fd, TCSANOW, &tio);
 }
 
 static int write_exact(int fd, const uint8_t *buf, size_t len)
@@ -150,7 +148,7 @@ static int download_tlv(int fd, const char *path, bool is_nvm)
 
         if (write_exact(fd, pkt, 6 + seg) < 0) { free(data); return -1; }
         if (is_last || dnld_mode == 0) {
-            ioctl(fd, TCSBRK, 1);
+            tcdrain(fd);
             if (read_h4_evt(fd, evt, sizeof(evt), 5000) < 0) {
                 free(data); return -1;
             }
@@ -183,8 +181,8 @@ int main(void)
     usleep(160000);
 
     ioctl(ufd, GENI_TIOCPMGET);
-    set_baud(ufd, 115200);
-    ioctl(ufd, TCFLSH, TCIOFLUSH);
+    set_baud_115200(ufd);
+    tcflush(ufd, TCIOFLUSH);
 
     uint8_t evt[260];
     const uint8_t ver_cmd[] = { 0x01, 0x00, 0xFC, 0x01, 0x19 };
@@ -199,7 +197,7 @@ int main(void)
         download_tlv(ufd, "/vendor/bt_firmware/image/brhbtfw20.tlv", false) == 0 &&
         download_tlv(ufd, "/vendor/bt_firmware/image/brhbtnv20.bin", true) == 0) {
         usleep(180000);
-        ioctl(ufd, TCFLSH, TCIOFLUSH);
+        tcflush(ufd, TCIOFLUSH);
         if (write_exact(ufd, rst_cmd, sizeof(rst_cmd)) == 0) {
             for (int i = 0; i < 4; i++) {
                 int n = read_h4_evt(ufd, evt, sizeof(evt), 1500);
@@ -211,7 +209,7 @@ int main(void)
         }
     }
 
-    ioctl(ufd, TCFLSH, TCIOFLUSH);
+    tcflush(ufd, TCIOFLUSH);
     ioctl(ufd, GENI_TIOCPMPUT);
     close(ufd);
     close(pfd);

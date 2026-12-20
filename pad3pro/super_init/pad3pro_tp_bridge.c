@@ -13,7 +13,9 @@
  * and 270-degree CW coordinate rotation (x' = y, y' = max_x - x).
  */
 
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
