@@ -73,6 +73,21 @@ static int load_one(const char *path)
 
 static bool is_blocked(const LoaderCtx *ctx, const char *key)
 {
+    static const char *const kHardBlock[] = {
+        "oplus_bsp_dfr_init_watchdog",
+        "oplus_bsp_dfr_phoenix",
+        "oplus_bsp_dfr_pmic_watchdog",
+        "oplus_bsp_dfr_qcom_enhance_watchdog",
+        "oplus_bsp_dfr_kp_freeze_detect",
+        "oplus_bsp_dfr_hung_task_enhance",
+        "oplus_bsp_dfr_shutdown_detect",
+        "oplus_bsp_dfr_theia",
+    };
+    for (size_t i = 0; i < sizeof(kHardBlock) / sizeof(kHardBlock[0]); i++) {
+        if (strcmp(kHardBlock[i], key) == 0) {
+            return true;
+        }
+    }
     for (int i = 0; i < ctx->num_blocklist; i++) {
         if (strcmp(ctx->blocklist[i], key) == 0) {
             return true;

@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
@@ -167,6 +168,22 @@ typedef struct {
 
 static bool IsBlocklisted(const ModLoaderCtx *ctx, const char *normName)
 {
+    /* Block OnePlus Android-only boot watchdogs that panic (900E) without Android boot_completed */
+    static const char *const kOhosHardBlocklist[] = {
+        "oplus_bsp_dfr_init_watchdog",
+        "oplus_bsp_dfr_phoenix",
+        "oplus_bsp_dfr_pmic_watchdog",
+        "oplus_bsp_dfr_qcom_enhance_watchdog",
+        "oplus_bsp_dfr_kp_freeze_detect",
+        "oplus_bsp_dfr_hung_task_enhance",
+        "oplus_bsp_dfr_shutdown_detect",
+        "oplus_bsp_dfr_theia",
+    };
+    for (size_t i = 0; i < sizeof(kOhosHardBlocklist) / sizeof(kOhosHardBlocklist[0]); i++) {
+        if (strcmp(kOhosHardBlocklist[i], normName) == 0) {
+            return true;
+        }
+    }
     for (int i = 0; i < ctx->numBlocklist; i++) {
         if (strcmp(ctx->blocklist[i], normName) == 0) {
             return true;
@@ -821,11 +838,31 @@ static int ParseAndMapSuper(const char *superPath)
 }
 
 #ifndef SUPER_LP_HOST_TEST
+static void SetupBinderFs(void)
+{
+    mkdir("/dev/binderfs", 0755);
+    if (mount("binder", "/dev/binderfs", "binder", 0, NULL) != 0 && errno != EBUSY) {
+        INIT_LOGE("mount binderfs failed errno=%d", errno);
+        return;
+    }
+    chmod("/dev/binderfs/binder", 0666);
+    chmod("/dev/binderfs/hwbinder", 0666);
+    chmod("/dev/binderfs/vndbinder", 0666);
+    unlink("/dev/binder");
+    unlink("/dev/hwbinder");
+    unlink("/dev/vndbinder");
+    symlink("/dev/binderfs/binder", "/dev/binder");
+    symlink("/dev/binderfs/hwbinder", "/dev/hwbinder");
+    symlink("/dev/binderfs/vndbinder", "/dev/vndbinder");
+    INIT_LOGI("Mounted binderfs and linked /dev/{binder,hwbinder,vndbinder}");
+}
+
 static int SuperLpFirstStageHook(const HOOK_INFO *hookInfo, void *cookie)
 {
     (void)hookInfo;
     (void)cookie;
     INIT_LOGI("OnePlus Pad 3 Pro (SM8850) first-stage super LP init starting");
+    SetupBinderFs();
     LoadFirstStageModules();
     WaitForSuperDevice();
     EnsureDmControl();
