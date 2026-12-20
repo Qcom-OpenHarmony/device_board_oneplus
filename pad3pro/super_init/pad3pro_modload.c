@@ -36,6 +36,7 @@ typedef struct {
     int num_entries;
     char blocklist[MAX_BLOCKLIST][96];
     int num_blocklist;
+    char cmdline[4096];
     int loaded;
 } LoaderCtx;
 
@@ -54,16 +55,86 @@ static void norm_name(const char *src, char *dst, size_t dst_len)
     dst[i] = '\0';
 }
 
-static int load_one(const char *path)
+static void read_cmdline(LoaderCtx *ctx)
+{
+    ctx->cmdline[0] = '\0';
+    int fd = open("/proc/cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return;
+    }
+    ssize_t n = read(fd, ctx->cmdline, sizeof(ctx->cmdline) - 1);
+    close(fd);
+    if (n > 0) {
+        ctx->cmdline[n] = '\0';
+        while (n > 0 && (ctx->cmdline[n - 1] == '\n' || ctx->cmdline[n - 1] == '\r')) {
+            ctx->cmdline[--n] = '\0';
+        }
+    }
+}
+
+static void build_mod_params(const LoaderCtx *ctx, const char *mod_key, char *out, size_t out_len)
+{
+    out[0] = '\0';
+    if (ctx->cmdline[0] == '\0' || mod_key[0] == '\0') {
+        return;
+    }
+    size_t out_pos = 0;
+    const char *p = ctx->cmdline;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        const char *start = p;
+        bool in_quote = false;
+        while (*p != '\0' && (in_quote || (*p != ' ' && *p != '\t'))) {
+            if (*p == '"') {
+                in_quote = !in_quote;
+            }
+            p++;
+        }
+        size_t tok_len = (size_t)(p - start);
+        const char *dot = memchr(start, '.', tok_len);
+        const char *eq = memchr(start, '=', tok_len);
+        if (dot != NULL && (eq == NULL || dot < eq)) {
+            size_t prefix_len = (size_t)(dot - start);
+            if (prefix_len > 0 && prefix_len < 96) {
+                char tok_mod[96];
+                for (size_t i = 0; i < prefix_len; i++) {
+                    tok_mod[i] = (start[i] == '-') ? '_' : start[i];
+                }
+                tok_mod[prefix_len] = '\0';
+                if (strcmp(tok_mod, mod_key) == 0) {
+                    const char *param_start = dot + 1;
+                    size_t param_len = (size_t)(start + tok_len - param_start);
+                    if (param_len > 0 && out_pos + param_len + 2 < out_len) {
+                        if (out_pos > 0) {
+                            out[out_pos++] = ' ';
+                        }
+                        memcpy(out + out_pos, param_start, param_len);
+                        out_pos += param_len;
+                        out[out_pos] = '\0';
+                    }
+                }
+            }
+        }
+    }
+}
+
+static int load_one(const LoaderCtx *ctx, const char *key, const char *path)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         return -1;
     }
-    long rc = syscall(__NR_finit_module, fd, "", 0);
+    char params[1024];
+    build_mod_params(ctx, key, params, sizeof(params));
+    long rc = syscall(__NR_finit_module, fd, params, 0);
     int err = errno;
     if (rc != 0 && err != EEXIST && (err == ENOEXEC || err == EINVAL)) {
-        rc = syscall(__NR_finit_module, fd, "",
+        rc = syscall(__NR_finit_module, fd, params,
             MODULE_INIT_IGNORE_MODVERSIONS | MODULE_INIT_IGNORE_VERMAGIC);
         err = errno;
     }
@@ -148,7 +219,7 @@ static int load_recursive(LoaderCtx *ctx, const char *ref, int depth)
     } else {
         snprintf(path, sizeof(path), "%s/%s", ctx->dir, ref);
     }
-    int rc = load_one(path);
+    int rc = load_one(ctx, key, path);
     if (ent != NULL) {
         ent->state = (rc == 0) ? 2 : 3;
     }
@@ -257,6 +328,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    read_cmdline(ctx);
     parse_blocklist(ctx, dir);
     parse_dep_file(ctx, dir);
     parse_dep_file(ctx, "/lib/modules");

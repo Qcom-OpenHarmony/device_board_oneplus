@@ -27,3 +27,11 @@ ohos_executable("pad3pro_modload") {
   part_name = "device_pad3pro"
   subsystem_name = "device_pad3pro"
 }
+
+ohos_executable("pad3pro_tp_bridge") {
+  sources = [ "pad3pro_tp_bridge.c" ]
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+  part_name = "device_pad3pro"
+  subsystem_name = "device_pad3pro"
+}

@@ -4,5 +4,6 @@ group("pad3pro_group") {
   deps = [
     "cfg:init_configs",
     "super_init:pad3pro_modload",
+    "super_init:pad3pro_tp_bridge",
   ]
 }
