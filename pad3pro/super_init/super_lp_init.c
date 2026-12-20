@@ -8,6 +8,7 @@
  *   3. Parses Android LP Metadata v10.x and creates dm-linear logical partitions
  *      under /dev/block/mapper/{system,vendor,sys_prod,chip_prod,...}
  */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dm-ioctl.h>
@@ -103,6 +104,37 @@ typedef struct __attribute__((packed)) {
 #define MODULE_INIT_IGNORE_VERMAGIC 2
 #endif
 
+#define MAX_MOD_ENTRIES 1024
+#define MAX_BLOCKLIST   128
+#define MAX_SOFTDEPS    128
+
+typedef struct {
+    char key[96];
+    char path[160];
+    char *deps;
+    uint8_t state; /* 0=unloaded, 1=loading, 2=loaded, 3=failed */
+} ModDepEntry;
+
+typedef struct {
+    char mod[96];
+    char pre[192];
+} ModSoftDep;
+
+static void NormalizeModName(const char *src, char *dst, size_t dstLen)
+{
+    const char *base = strrchr(src, '/');
+    base = (base != NULL) ? (base + 1) : src;
+    size_t i = 0;
+    while (base[i] != '\0' && i + 1 < dstLen) {
+        if (strcmp(base + i, ".ko") == 0) {
+            break;
+        }
+        dst[i] = (base[i] == '-') ? '_' : base[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
 static int LoadOneModule(const char *path)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -123,8 +155,227 @@ static int LoadOneModule(const char *path)
     return -1;
 }
 
+typedef struct {
+    ModDepEntry *entries;
+    int numEntries;
+    char blocklist[MAX_BLOCKLIST][96];
+    int numBlocklist;
+    ModSoftDep softdeps[MAX_SOFTDEPS];
+    int numSoftdeps;
+    int totalLoaded;
+} ModLoaderCtx;
+
+static bool IsBlocklisted(const ModLoaderCtx *ctx, const char *normName)
+{
+    for (int i = 0; i < ctx->numBlocklist; i++) {
+        if (strcmp(ctx->blocklist[i], normName) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static ModDepEntry *FindModEntry(ModLoaderCtx *ctx, const char *normName)
+{
+    for (int i = 0; i < ctx->numEntries; i++) {
+        if (strcmp(ctx->entries[i].key, normName) == 0) {
+            return &ctx->entries[i];
+        }
+    }
+    return NULL;
+}
+
+static int LoadModuleRecursive(ModLoaderCtx *ctx, const char *modRef, int depth)
+{
+    if (depth > 16) {
+        return -1;
+    }
+    char norm[96];
+    NormalizeModName(modRef, norm, sizeof(norm));
+    if (norm[0] == '\0' || IsBlocklisted(ctx, norm)) {
+        return 0;
+    }
+
+    ModDepEntry *ent = FindModEntry(ctx, norm);
+    if (ent != NULL) {
+        if (ent->state == 2) {
+            return 0;
+        }
+        if (ent->state == 1) {
+            return 0; /* cycle guard */
+        }
+        ent->state = 1;
+    }
+
+    /* Load softdep pre-requisites first */
+    for (int i = 0; i < ctx->numSoftdeps; i++) {
+        if (strcmp(ctx->softdeps[i].mod, norm) == 0) {
+            char preCopy[192];
+            strncpy(preCopy, ctx->softdeps[i].pre, sizeof(preCopy) - 1);
+            preCopy[sizeof(preCopy) - 1] = '\0';
+            char *save = NULL;
+            char *tok = strtok_r(preCopy, " \t", &save);
+            while (tok != NULL) {
+                (void)LoadModuleRecursive(ctx, tok, depth + 1);
+                tok = strtok_r(NULL, " \t", &save);
+            }
+        }
+    }
+
+    /* Load hard dependencies from modules.dep in reverse (right-to-left) order */
+    if (ent != NULL && ent->deps != NULL && ent->deps[0] != '\0') {
+        char *depsCopy = strdup(ent->deps);
+        if (depsCopy != NULL) {
+            char *toks[128];
+            int ntok = 0;
+            char *save = NULL;
+            char *tok = strtok_r(depsCopy, " \t", &save);
+            while (tok != NULL && ntok < 128) {
+                toks[ntok++] = tok;
+                tok = strtok_r(NULL, " \t", &save);
+            }
+            for (int i = ntok - 1; i >= 0; i--) {
+                (void)LoadModuleRecursive(ctx, toks[i], depth + 1);
+            }
+            free(depsCopy);
+        }
+    }
+
+    char path[256];
+    if (ent != NULL) {
+        snprintf(path, sizeof(path), "%s", ent->path);
+    } else if (modRef[0] == '/') {
+        snprintf(path, sizeof(path), "%s", modRef);
+    } else {
+        snprintf(path, sizeof(path), "/lib/modules/%s", modRef);
+    }
+
+    int rc = LoadOneModule(path);
+    if (ent != NULL) {
+        ent->state = (rc == 0) ? 2 : 3;
+    }
+    if (rc == 0) {
+        ctx->totalLoaded++;
+    }
+    return rc;
+}
+
+static void ParseModulesBlocklist(ModLoaderCtx *ctx)
+{
+    FILE *fp = fopen("/lib/modules/modules.blocklist", "r");
+    if (fp == NULL) {
+        return;
+    }
+    char line[256];
+    while (ctx->numBlocklist < MAX_BLOCKLIST && fgets(line, sizeof(line), fp) != NULL) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (strncmp(p, "blocklist", 9) == 0 && (p[9] == ' ' || p[9] == '\t')) {
+            p += 9;
+            while (*p == ' ' || *p == '\t') {
+                p++;
+            }
+            size_t len = strcspn(p, " \t\r\n");
+            p[len] = '\0';
+            if (len > 0) {
+                NormalizeModName(p, ctx->blocklist[ctx->numBlocklist], sizeof(ctx->blocklist[0]));
+                ctx->numBlocklist++;
+            }
+        }
+    }
+    fclose(fp);
+}
+
+static void ParseModulesSoftdep(ModLoaderCtx *ctx)
+{
+    FILE *fp = fopen("/lib/modules/modules.softdep", "r");
+    if (fp == NULL) {
+        return;
+    }
+    char line[384];
+    while (ctx->numSoftdeps < MAX_SOFTDEPS && fgets(line, sizeof(line), fp) != NULL) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (strncmp(p, "softdep ", 8) != 0) {
+            continue;
+        }
+        p += 8;
+        char *pre = strstr(p, "pre:");
+        if (pre == NULL) {
+            continue;
+        }
+        size_t modLen = strcspn(p, " \t");
+        if (modLen == 0 || modLen >= 95) {
+            continue;
+        }
+        char rawMod[96];
+        memcpy(rawMod, p, modLen);
+        rawMod[modLen] = '\0';
+        NormalizeModName(rawMod, ctx->softdeps[ctx->numSoftdeps].mod,
+            sizeof(ctx->softdeps[0].mod));
+
+        pre += 4;
+        while (*pre == ' ' || *pre == '\t') {
+            pre++;
+        }
+        char *post = strstr(pre, "post:");
+        if (post != NULL) {
+            *post = '\0';
+        }
+        size_t preLen = strcspn(pre, "\r\n");
+        pre[preLen] = '\0';
+        strncpy(ctx->softdeps[ctx->numSoftdeps].pre, pre,
+            sizeof(ctx->softdeps[0].pre) - 1);
+        ctx->numSoftdeps++;
+    }
+    fclose(fp);
+}
+
+static void ParseModulesDep(ModLoaderCtx *ctx)
+{
+    FILE *fp = fopen("/lib/modules/modules.dep", "r");
+    if (fp == NULL) {
+        return;
+    }
+    char line[4096];
+    while (ctx->numEntries < MAX_MOD_ENTRIES && fgets(line, sizeof(line), fp) != NULL) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+            line[--len] = '\0';
+        }
+        char *colon = strchr(line, ':');
+        if (colon == NULL) {
+            continue;
+        }
+        *colon = '\0';
+        char *deps = colon + 1;
+        while (*deps == ' ' || *deps == '\t') {
+            deps++;
+        }
+        ModDepEntry *ent = &ctx->entries[ctx->numEntries];
+        NormalizeModName(line, ent->key, sizeof(ent->key));
+        if (line[0] == '/') {
+            snprintf(ent->path, sizeof(ent->path), "%s", line);
+        } else {
+            snprintf(ent->path, sizeof(ent->path), "/lib/modules/%s", line);
+        }
+        ent->deps = (*deps != '\0') ? strdup(deps) : NULL;
+        ent->state = 0;
+        ctx->numEntries++;
+    }
+    fclose(fp);
+}
+
 static void LoadFirstStageModules(void)
 {
+    /* Load qcom_dynamic_ramoops.ko FIRST (zero deps) so all boot/panic logs persist in pstore */
+    int ramoopsRc = LoadOneModule("/lib/modules/qcom_dynamic_ramoops.ko");
+    INIT_LOGI("Early qcom_dynamic_ramoops.ko load rc=%d", ramoopsRc);
+
     FILE *fp = fopen("/lib/modules/modules.load", "r");
     if (fp == NULL) {
         INIT_LOGI("No /lib/modules/modules.load found, skipping module preload");
@@ -143,39 +394,127 @@ static void LoadFirstStageModules(void)
     }
     fclose(fp);
 
-    INIT_LOGI("Preloading %d first-stage kernel modules from /lib/modules/modules.load", count);
-    bool loaded[256] = { false };
-    for (int pass = 0; pass < 3; pass++) {
-        int remaining = 0;
-        for (int i = 0; i < count; i++) {
-            if (loaded[i]) {
-                continue;
-            }
-            char path[256];
-            snprintf(path, sizeof(path), "/lib/modules/%s", lines[i]);
-            if (LoadOneModule(path) == 0) {
-                loaded[i] = true;
-            } else {
-                remaining++;
-            }
-        }
-        if (remaining == 0) {
-            break;
+    ModLoaderCtx *ctx = (ModLoaderCtx *)calloc(1, sizeof(ModLoaderCtx));
+    if (ctx == NULL) {
+        return;
+    }
+    ctx->entries = (ModDepEntry *)calloc(MAX_MOD_ENTRIES, sizeof(ModDepEntry));
+    if (ctx->entries == NULL) {
+        free(ctx);
+        return;
+    }
+
+    ParseModulesBlocklist(ctx);
+    ParseModulesSoftdep(ctx);
+    ParseModulesDep(ctx);
+
+    if (ramoopsRc == 0) {
+        ModDepEntry *re = FindModEntry(ctx, "qcom_dynamic_ramoops");
+        if (re != NULL) {
+            re->state = 2;
         }
     }
+
+    INIT_LOGI("Preloading %d modules.load targets (dep entries=%d, softdeps=%d, blocklist=%d)",
+        count, ctx->numEntries, ctx->numSoftdeps, ctx->numBlocklist);
+
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass > 0) {
+            for (int i = 0; i < ctx->numEntries; i++) {
+                if (ctx->entries[i].state == 3) {
+                    ctx->entries[i].state = 0;
+                }
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            (void)LoadModuleRecursive(ctx, lines[i], 0);
+        }
+    }
+
+    ModDepEntry *ufsEnt = FindModEntry(ctx, "ufs_qcom");
+    INIT_LOGI("Loaded %d total first-stage modules (ufs-qcom state=%u)",
+        ctx->totalLoaded, ufsEnt ? (unsigned int)ufsEnt->state : 99U);
+
+    for (int i = 0; i < ctx->numEntries; i++) {
+        free(ctx->entries[i].deps);
+    }
+    free(ctx->entries);
+    free(ctx);
+}
+
+static bool PopulateBlockNodesFromSysfs(void)
+{
+    DIR *dir = opendir("/sys/class/block");
+    if (dir == NULL) {
+        return false;
+    }
+    mkdir("/dev/block", 0755);
+    mkdir(BY_NAME_DIR, 0755);
+
+    bool foundSuper = false;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.') {
+            continue;
+        }
+        char ueventPath[256];
+        snprintf(ueventPath, sizeof(ueventPath), "/sys/class/block/%s/uevent", ent->d_name);
+        FILE *fp = fopen(ueventPath, "r");
+        if (fp == NULL) {
+            continue;
+        }
+        unsigned int maj = 0;
+        unsigned int min = 0;
+        bool hasMaj = false;
+        bool hasMin = false;
+        char partName[64] = { 0 };
+        char line[128];
+        while (fgets(line, sizeof(line), fp) != NULL) {
+            size_t l = strlen(line);
+            while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) {
+                line[--l] = '\0';
+            }
+            if (strncmp(line, "MAJOR=", 6) == 0) {
+                maj = (unsigned int)strtoul(line + 6, NULL, 10);
+                hasMaj = true;
+            } else if (strncmp(line, "MINOR=", 6) == 0) {
+                min = (unsigned int)strtoul(line + 6, NULL, 10);
+                hasMin = true;
+            } else if (strncmp(line, "PARTNAME=", 9) == 0) {
+                strncpy(partName, line + 9, sizeof(partName) - 1);
+            }
+        }
+        fclose(fp);
+
+        if (!hasMaj || !hasMin || partName[0] == '\0') {
+            continue;
+        }
+
+        char rawDev[128];
+        snprintf(rawDev, sizeof(rawDev), "/dev/block/%s", ent->d_name);
+        if (access(rawDev, F_OK) != 0) {
+            mknod(rawDev, S_IFBLK | 0600, makedev(maj, min));
+        }
+
+        char byNamePath[192];
+        snprintf(byNamePath, sizeof(byNamePath), "%s/%s", BY_NAME_DIR, partName);
+        if (access(byNamePath, F_OK) != 0) {
+            symlink(rawDev, byNamePath);
+        }
+
+        if (strcmp(partName, "super") == 0) {
+            foundSuper = true;
+        }
+    }
+    closedir(dir);
+    return foundSuper;
 }
 
 static void WaitForSuperDevice(void)
 {
-    char *req[2] = { (char *)SUPER_PATH, (char *)SUPER_UFS_PATH };
-    int sock = UeventdSocketInit();
-    if (sock >= 0) {
-        RetriggerUevent(sock, req, 2);
-        close(sock);
-    }
-
-    for (int i = 0; i < 100; i++) {
-        if (access(SUPER_PATH, F_OK) == 0) {
+    for (int i = 0; i < 200; i++) {
+        if (PopulateBlockNodesFromSysfs() && access(SUPER_PATH, F_OK) == 0) {
+            INIT_LOGI("Found super block device via sysfs after %d ms", i * 50);
             return;
         }
         if (access(SUPER_UFS_PATH, F_OK) == 0) {
@@ -187,7 +526,7 @@ static void WaitForSuperDevice(void)
         }
         usleep(50000);
     }
-    INIT_LOGE("Timed out waiting for super partition block device");
+    INIT_LOGE("Timed out waiting for super partition block device in /sys/class/block");
 }
 
 static void EnsureDmControl(void)
