@@ -7,5 +7,7 @@ group("pad3pro_group") {
     "super_init:pad3pro_tp_bridge",
     "super_init:pad3pro_mark_boot_ok",
     "super_init:pad3pro_rtc_sync",
+    "super_init:pad3pro_pd_mapper",
+    "super_init:pad3pro_bt_prewarm",
   ]
 }

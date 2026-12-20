@@ -333,6 +333,19 @@ int main(int argc, char **argv)
     parse_dep_file(ctx, dir);
     parse_dep_file(ctx, "/lib/modules");
 
+    /* Pre-load in-tree GKI dependency modules (rfkill, libarc4) required by cfg80211/mac80211/btpower/bt_fm_swr */
+    static const char *const kPreloadMods[] = {
+        "/vendor/lib/modules/rfkill.ko",
+        "/vendor/lib/modules/libarc4.ko",
+    };
+    for (size_t i = 0; i < sizeof(kPreloadMods) / sizeof(kPreloadMods[0]); i++) {
+        char pkey[96];
+        norm_name(kPreloadMods[i], pkey, sizeof(pkey));
+        if (load_one(ctx, pkey, kPreloadMods[i]) == 0) {
+            ctx->loaded++;
+        }
+    }
+
     int count = 0;
     char line[128];
     while (count < MAX_MODS && fgets(line, sizeof(line), fp) != NULL) {
