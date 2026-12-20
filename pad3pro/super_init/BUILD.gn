@@ -35,3 +35,19 @@ ohos_executable("pad3pro_tp_bridge") {
   part_name = "device_pad3pro"
   subsystem_name = "device_pad3pro"
 }
+
+ohos_executable("pad3pro_mark_boot_ok") {
+  sources = [ "pad3pro_mark_boot_ok.c" ]
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+  part_name = "device_pad3pro"
+  subsystem_name = "device_pad3pro"
+}
+
+ohos_executable("pad3pro_rtc_sync") {
+  sources = [ "pad3pro_rtc_sync.c" ]
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+  part_name = "device_pad3pro"
+  subsystem_name = "device_pad3pro"
+}

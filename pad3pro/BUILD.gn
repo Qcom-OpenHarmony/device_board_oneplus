@@ -5,5 +5,7 @@ group("pad3pro_group") {
     "cfg:init_configs",
     "super_init:pad3pro_modload",
     "super_init:pad3pro_tp_bridge",
+    "super_init:pad3pro_mark_boot_ok",
+    "super_init:pad3pro_rtc_sync",
   ]
 }
