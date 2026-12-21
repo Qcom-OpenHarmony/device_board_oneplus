@@ -35,12 +35,20 @@ ohos_prebuilt_etc("ueventd.config") {
   install_enable = true
 }
 
+ohos_prebuilt_executable("pad3pro_diag.sh") {
+  source = "pad3pro_diag.sh"
+  part_name = "device_pad3pro"
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+}
+
 group("init_configs") {
   deps = [
     ":fstab.pad3pro",
     ":fstab.required",
     ":init.pad3pro.cfg",
     ":init.pad3pro.usb.cfg",
+    ":pad3pro_diag.sh",
     ":ueventd.config",
   ]
 }
