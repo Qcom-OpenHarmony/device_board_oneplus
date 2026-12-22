@@ -67,3 +67,11 @@ ohos_executable("pad3pro_bt_prewarm") {
   part_name = "device_pad3pro"
   subsystem_name = "device_pad3pro"
 }
+
+ohos_executable("pad3pro_chg_type") {
+  sources = [ "pad3pro_chg_type.c" ]
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+  part_name = "device_pad3pro"
+  subsystem_name = "device_pad3pro"
+}

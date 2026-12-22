@@ -9,5 +9,6 @@ group("pad3pro_group") {
     "super_init:pad3pro_rtc_sync",
     "super_init:pad3pro_pd_mapper",
     "super_init:pad3pro_bt_prewarm",
+    "super_init:pad3pro_chg_type",
   ]
 }
