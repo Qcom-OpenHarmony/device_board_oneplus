@@ -75,3 +75,11 @@ ohos_executable("pad3pro_chg_type") {
   part_name = "device_pad3pro"
   subsystem_name = "device_pad3pro"
 }
+
+ohos_executable("pad3pro_wowlan") {
+  sources = [ "pad3pro_wowlan.c" ]
+  install_images = [ chipset_base_dir ]
+  install_enable = true
+  part_name = "device_pad3pro"
+  subsystem_name = "device_pad3pro"
+}
