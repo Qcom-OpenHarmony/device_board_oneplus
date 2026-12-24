@@ -29,16 +29,16 @@
 
 #define BATTERY_DIR       "/data/service/el0/battery"
 #define CHARGER_TYPE_FILE "/data/service/el0/battery/charger_type"
-#define CHARGER_TYPE_TMP  "/data/service/el0/battery/charger_type.tmp"
 
 #define SYS_BATT_STATUS   "/sys/class/power_supply/battery/status"
 #define SYS_BATT_CHGTYPE  "/sys/class/power_supply/battery/charge_type"
+#define SYS_BATT_UEVENT   "/sys/class/power_supply/battery/uevent"
 #define SYS_ADAPTER_POWER "/sys/class/oplus_chg/common/adapter_power"
 #define SYS_FAST_CHG_TYPE "/sys/class/oplus_chg/usb/fast_chg_type"
 
 #define SUPER_QUICK_MW    30000
 #define QUICK_MW          15000
-#define POLL_INTERVAL_SEC 2
+#define POLL_INTERVAL_SEC 1
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -105,6 +105,15 @@ static int detect_charge_type(void)
     return 1; /* WIRED_NORMAL */
 }
 
+static void trigger_battery_uevent(void)
+{
+    int fd = open(SYS_BATT_UEVENT, O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        (void)write(fd, "change\n", 7);
+        close(fd);
+    }
+}
+
 static int write_charge_type(int type)
 {
     (void)mkdir(BATTERY_DIR, 0755);
@@ -115,21 +124,26 @@ static int write_charge_type(int type)
         return -1;
     }
 
-    int fd = open(CHARGER_TYPE_TMP, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    /*
+     * IMPORTANT: Must update CHARGER_TYPE_FILE IN-PLACE without rename()/unlink().
+     * OHOS power_host (PowerSupplyProvider::ReadSysfsFile) caches an open fd in
+     * nodeCacheFiles_ and reads future updates via pread(fd, ..., 0). Replacing the
+     * file via rename() orphans power_host's cached fd on a deleted inode forever.
+     */
+    int fd = open(CHARGER_TYPE_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) {
         return -1;
     }
-    ssize_t w = write(fd, out, (size_t)len);
+    ssize_t w = pwrite(fd, out, (size_t)len, 0);
+    if (w == len) {
+        (void)ftruncate(fd, (off_t)len);
+    }
     (void)fchmod(fd, 0644);
     close(fd);
     if (w != len) {
-        (void)unlink(CHARGER_TYPE_TMP);
         return -1;
     }
-    if (rename(CHARGER_TYPE_TMP, CHARGER_TYPE_FILE) < 0) {
-        (void)unlink(CHARGER_TYPE_TMP);
-        return -1;
-    }
+    trigger_battery_uevent();
     return 0;
 }
 
