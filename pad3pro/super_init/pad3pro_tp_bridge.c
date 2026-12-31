@@ -21,12 +21,16 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t g_running = 1;
@@ -47,7 +51,7 @@ static int find_touchpanel_evdev(char *out_path, size_t out_len)
     while ((de = readdir(dir)) != NULL) {
         if (strncmp(de->d_name, "event", 5) != 0)
             continue;
-        char path[128];
+        char path[300];
         snprintf(path, sizeof(path), "/dev/input/%s", de->d_name);
         int fd = open(path, O_RDONLY);
         if (fd < 0)
@@ -129,6 +133,44 @@ static inline int clamp_i(int v, int lo, int hi)
     return v;
 }
 
+static void enable_realtime_priority(void)
+{
+    struct sched_param sp;
+    memset(&sp, 0, sizeof(sp));
+    sp.sched_priority = 50;
+    /* musl's sched_setscheduler() wrapper is a stub returning ENOSYS; invoke raw syscall. */
+    if (syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &sp) < 0) {
+        (void)setpriority(PRIO_PROCESS, 0, -20);
+    }
+    (void)mlockall(MCL_CURRENT | MCL_FUTURE);
+}
+
+static void flush_events(int ufd, const struct input_event *buf, size_t n)
+{
+    if (n == 0)
+        return;
+
+    const char *p = (const char *)buf;
+    size_t rem = n * sizeof(struct input_event);
+    while (rem > 0) {
+        ssize_t w = write(ufd, p, rem);
+        if (w > 0) {
+            p += w;
+            rem -= (size_t)w;
+        } else if (w < 0 && errno == EINTR) {
+            continue;
+        } else if (w < 0 && errno == EINVAL && n > 1) {
+            /* Fallback for kernels that only accept one input_event per write() */
+            for (size_t i = 0; i < n; i++) {
+                (void)write(ufd, &buf[i], sizeof(buf[i]));
+            }
+            return;
+        } else {
+            return;
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     int rotation = 270;
@@ -138,10 +180,14 @@ int main(int argc, char **argv)
         }
     }
 
-    signal(SIGINT, handle_sig);
-    signal(SIGTERM, handle_sig);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handle_sig;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
 
-    char ev_path[128] = {0};
+    char ev_path[300] = {0};
     for (int tries = 0; tries < 150 && g_running; tries++) {
         if (find_touchpanel_evdev(ev_path, sizeof(ev_path)) == 0)
             break;
@@ -178,10 +224,13 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    fprintf(stderr, "pad3pro_tp_bridge: bridging %s (%dx%d) -> pad3pro_touch (%dx%d) rot=%d\n",
+    enable_realtime_priority();
+
+    fprintf(stderr, "pad3pro_tp_bridge: bridging %s (%dx%d) -> pad3pro_touch (%dx%d) rot=%d (RT+batch)\n",
             ev_path, raw_max_x + 1, raw_max_y + 1, out_max_x + 1, out_max_y + 1, rotation);
 
     struct input_event evs[64];
+    struct input_event out_buf[64];
     while (g_running) {
         ssize_t n = read(fd, evs, sizeof(evs));
         if (n < 0) {
@@ -190,6 +239,7 @@ int main(int argc, char **argv)
             break;
         }
         size_t count = (size_t)n / sizeof(struct input_event);
+        size_t out_n = 0;
         for (size_t i = 0; i < count; i++) {
             struct input_event out = evs[i];
             if (out.type == EV_ABS) {
@@ -229,7 +279,14 @@ int main(int argc, char **argv)
             } else if (out.type != EV_SYN) {
                 continue;
             }
-            (void)write(ufd, &out, sizeof(out));
+            out_buf[out_n++] = out;
+            if (out.type == EV_SYN || out_n == sizeof(out_buf) / sizeof(out_buf[0])) {
+                flush_events(ufd, out_buf, out_n);
+                out_n = 0;
+            }
+        }
+        if (out_n > 0) {
+            flush_events(ufd, out_buf, out_n);
         }
     }
 
